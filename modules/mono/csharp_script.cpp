@@ -1791,7 +1791,7 @@ Variant CSharpInstance::_callp(const StringName &p_method, const Variant **p_arg
 }
 
 Variant CSharpInstance::callp(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error) {
-	GodotProfileZoneKeyed(script.ptr(), p_method.data_unique_pointer(), KIND_CSHARP, script->type_info.class_name + "." + String(p_method));
+	GodotProfileZoneKeyed(script.ptr(), p_method.data_unique_pointer(), KIND_CSHARP, (script.is_valid() ? script->type_info.class_name : String("(no script)")) + "." + String(p_method));
 	return _callp(p_method, p_args, p_argcount, r_error);
 }
 
@@ -2084,7 +2084,8 @@ void CSharpInstance::notification(int p_notification, bool p_reversed) {
 }
 
 void CSharpInstance::_call_notification(int p_notification, bool p_reversed) const {
-	GodotProfileZoneKeyed(script.ptr(), (const void *)uintptr_t(p_notification + 1), KIND_CSHARP, script->type_info.class_name + "._notification(" + itos(p_notification) + ")");
+	// A notification can arrive while the instance has no script yet (or no longer); the row is then named for no class.
+	GodotProfileZoneKeyed(script.ptr(), (const void *)uintptr_t(p_notification + 1), KIND_CSHARP, (script.is_valid() ? script->type_info.class_name : String("(no script)")) + "._notification(" + itos(p_notification) + ")");
 	Variant arg = p_notification;
 	const Variant *args[1] = { &arg };
 
