@@ -30,6 +30,8 @@
 
 #include "rendering_device_graph.h"
 
+#include "core/os/os.h"
+
 #define PRINT_RENDER_GRAPH 0
 #define FORCE_FULL_ACCESS_BITS 0
 #define PRINT_RESOURCE_TRACKER_TOTAL 0
@@ -1111,13 +1113,48 @@ void RenderingDeviceGraph::_wait_for_secondary_command_buffer_tasks() {
 	}
 }
 
+
+namespace {
+struct GraphEndDiagnostics {
+	bool enabled = OS::get_singleton() && OS::get_singleton()->has_environment("P2X_DIAG");
+	uint64_t calls = 0;
+	uint64_t usec_total = 0;
+	uint64_t usec_prepare = 0;
+	uint64_t usec_wait = 0;
+	uint64_t usec_run = 0;
+	uint64_t commands = 0;
+	uint64_t type_count[32] = {};
+	uint64_t type_usec[32] = {};
+};
+
+GraphEndDiagnostics &graph_end_diagnostics() {
+	static GraphEndDiagnostics diagnostics;
+	return diagnostics;
+}
+} //namespace
+
 void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level) {
+	GraphEndDiagnostics &diagnostics = graph_end_diagnostics();
+	const uint64_t run_started = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	driver->command_group_begin(r_command_buffer);
 	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
 		const uint32_t command_index = p_sorted_commands[i].index;
 		const uint32_t command_data_offset = command_data_offsets[command_index];
 		const RecordedCommand *command = reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset]);
 		_run_label_command_change(r_command_buffer, command->label_index, p_level, false, true, &p_sorted_commands[i], p_sorted_commands_count - i, r_current_label_index, r_current_label_level);
+		const uint64_t command_started = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
+		const uint32_t command_type = uint32_t(command->type) & 31;
+		struct CommandTimer {
+			GraphEndDiagnostics &d;
+			uint64_t started;
+			uint32_t type;
+			~CommandTimer() {
+				if (d.enabled) {
+					d.type_count[type]++;
+					d.type_usec[type] += OS::get_singleton()->get_ticks_usec() - started;
+				}
+			}
+		} command_timer{ diagnostics, command_started, command_type };
 
 		switch (command->type) {
 			case RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD: {
@@ -1265,6 +1302,9 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 		}
 	}
 	driver->command_group_end(r_command_buffer);
+	if (diagnostics.enabled) {
+		diagnostics.usec_run += OS::get_singleton()->get_ticks_usec() - run_started;
+	}
 }
 
 void RenderingDeviceGraph::_run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level) {
@@ -2632,6 +2672,36 @@ void RenderingDeviceGraph::end_label() {
 }
 
 void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool) {
+	GraphEndDiagnostics &end_diagnostics = graph_end_diagnostics();
+	const uint64_t end_started = end_diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t run_before = end_diagnostics.usec_run;
+	struct EndReport {
+		GraphEndDiagnostics &d;
+		uint64_t started;
+		uint64_t run_before;
+		uint32_t command_count;
+		~EndReport() {
+			if (!d.enabled) {
+				return;
+			}
+			d.usec_total += OS::get_singleton()->get_ticks_usec() - started;
+			d.commands += command_count;
+			if (++d.calls < 600) {
+				return;
+			}
+			const double f = double(d.calls) * 1000.0;
+			print_line(vformat("P2X_DIAG graph end per call: total %.3f ms, prepare (levels+sort) %.3f ms, wait %.3f ms, run %.3f ms, barriers/rest %.3f ms, commands %.1f", d.usec_total / f, d.usec_prepare / f, d.usec_wait / f, d.usec_run / f, (d.usec_total - d.usec_prepare - d.usec_wait - d.usec_run) / f, d.commands / double(d.calls)));
+			static const char *names[] = { "none", "blas", "tlas", "buffer_clear", "buffer_copy", "buffer_get_data", "buffer_update", "compute_list", "raytracing_list", "draw_list", "texture_clear_color", "texture_clear_depth", "texture_copy", "texture_get_data", "texture_resolve", "texture_update", "capture_timestamp", "driver_callback" };
+			for (int t = 0; t < 32; t++) {
+				if (d.type_count[t] == 0) {
+					continue;
+				}
+				print_line(vformat("P2X_DIAG graph command type %d (%s): %.1f per call, %.3f ms per call", t, t < 18 ? names[t] : "?", d.type_count[t] / double(d.calls), d.type_usec[t] / f));
+			}
+			GraphEndDiagnostics fresh;
+			d = fresh;
+		}
+	} end_report{ end_diagnostics, end_started, run_before, command_count };
 	if (command_count == 0) {
 		// No commands have been logged, do nothing.
 		return;
@@ -2747,7 +2817,13 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		}
 	}
 
+	const uint64_t prepare_done = end_diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	_wait_for_secondary_command_buffer_tasks();
+	if (end_diagnostics.enabled) {
+		const uint64_t wait_done = OS::get_singleton()->get_ticks_usec();
+		end_diagnostics.usec_prepare += prepare_done - end_started;
+		end_diagnostics.usec_wait += wait_done - prepare_done;
+	}
 
 	if (command_count > 0) {
 		int32_t current_label_index = -1;
