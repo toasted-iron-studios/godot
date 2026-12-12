@@ -945,6 +945,8 @@ void CopyEffects::gaussian_glow_upsample_raster(RID p_source_rd_texture, RID p_d
 	RD::get_singleton()->draw_list_end();
 }
 
+bool p2x_copy_mipmap_box32 = false;
+
 void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size) {
 	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_COPY), "Can't use the compute version of the make_mipmap shader.");
 
@@ -954,6 +956,10 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	ERR_FAIL_NULL(material_storage);
 
 	memset(&copy.push_constant, 0, sizeof(CopyPushConstant));
+
+	if (p2x_copy_mipmap_box32) {
+		copy.push_constant.flags |= (1 << 10);
+	}
 
 	copy.push_constant.section[0] = 0;
 	copy.push_constant.section[1] = 0;

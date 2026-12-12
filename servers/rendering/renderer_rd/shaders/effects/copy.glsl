@@ -81,12 +81,27 @@ void main() {
 
 #ifdef MODE_MIPMAP
 
-	ivec2 base_pos = (pos + params.section.xy) << 1;
-	vec4 color = texelFetch(source_color, base_pos, 0);
-	color += texelFetch(source_color, base_pos + ivec2(0, 1), 0);
-	color += texelFetch(source_color, base_pos + ivec2(1, 0), 0);
-	color += texelFetch(source_color, base_pos + ivec2(1, 1), 0);
-	color /= 4.0;
+	vec4 color;
+	if (bool(params.flags & (1 << 10))) {
+		ivec2 box_pos = (pos + params.section.xy) << 5;
+		color = vec4(0.0);
+		for (int y = 0; y < 32; y++) {
+			for (int x = 0; x < 32; x++) {
+				vec4 texel = texelFetch(source_color, box_pos + ivec2(x, y), 0);
+				texel = mix(texel, vec4(100.0, 100.0, 100.0, 1.0), isinf(texel));
+				texel = mix(texel, vec4(100.0, 100.0, 100.0, 1.0), isnan(texel));
+				color += texel;
+			}
+		}
+		color /= 1024.0;
+	} else {
+		ivec2 base_pos = (pos + params.section.xy) << 1;
+		color = texelFetch(source_color, base_pos, 0);
+		color += texelFetch(source_color, base_pos + ivec2(0, 1), 0);
+		color += texelFetch(source_color, base_pos + ivec2(1, 0), 0);
+		color += texelFetch(source_color, base_pos + ivec2(1, 1), 0);
+		color /= 4.0;
+	}
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
