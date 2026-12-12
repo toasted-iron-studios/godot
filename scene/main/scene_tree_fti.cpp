@@ -36,6 +36,7 @@
 #include "core/config/project_settings.h"
 #include "core/math/transform_interpolator.h"
 #include "core/os/os.h"
+#include "scene/3d/camera_3d.h"
 #include "scene/3d/visual_instance_3d.h"
 
 #ifdef GODOT_SCENE_TREE_FTI_VERIFY
@@ -61,6 +62,7 @@ void SceneTreeFTI::_reset_node3d_flags(Node3D &r_node) {
 	r_node.data.fti_global_xform_interp_set = false;
 	r_node.data.fti_frame_xform_force_update = false;
 	r_node.data.fti_processed = false;
+	r_node.data.fti_interp_stale = false;
 }
 
 void SceneTreeFTI::_reset_flags(Node *p_node) {
@@ -134,6 +136,7 @@ void SceneTreeFTI::tick_update() {
 			// This may not get updated so set it to the same as global xform.
 			// TODO: double check this is the best value.
 			s->data.global_transform_interpolated = s->get_global_transform();
+			s->data.fti_interp_stale = false;
 
 			// Remove from interpolation list.
 			if (s->data.fti_on_frame_xform_list) {
@@ -557,6 +560,18 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 			local_interp = s->get_transform();
 		}
 
+		// Childless leaves nobody draws keep only their interpolated local xform
+		// and compose the global one on demand (Node3D::_fti_resolve_stale_interp).
+		const bool lazy_leaf = data.lazy_leaves && !s->data.disable_scale && p_node->get_child_count() == 0 && !Object::cast_to<VisualInstance3D>(s) && !Object::cast_to<Camera3D>(s);
+
+		if (lazy_leaf) {
+			s->data.global_transform_interpolated = local_interp;
+			s->data.fti_interp_stale_identity = s->data.fti_is_identity_xform;
+			s->data.fti_interp_stale = true;
+			s->data.fti_processed = true;
+		} else {
+		s->data.fti_interp_stale = false;
+
 		// Concatenate parent xform.
 		if (!s->is_set_as_top_level()) {
 			if (p_parent_global_xform) {
@@ -565,7 +580,7 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 				const Node3D *parent = s->get_parent_node_3d();
 
 				if (parent) {
-					const Transform3D &parent_glob = parent->data.fti_global_xform_interp_set ? parent->data.global_transform_interpolated : parent->get_global_transform();
+					const Transform3D &parent_glob = parent->data.fti_global_xform_interp_set ? parent->_fti_get_global_interp() : parent->get_global_transform();
 					s->data.global_transform_interpolated = s->data.fti_is_identity_xform ? parent_glob : parent_glob * local_interp;
 				} else {
 					s->data.global_transform_interpolated = local_interp;
@@ -586,6 +601,7 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 
 		// Ensure branches are only processed once on each traversal.
 		s->data.fti_processed = true;
+		}
 
 #ifdef DEBUG_ENABLED
 		data.debug_nodes_processed++;
@@ -594,6 +610,10 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 
 	// Remove the dirty interp flag from EVERYTHING as we go.
 	s->_clear_dirty_bits(Node3D::DIRTY_GLOBAL_INTERPOLATED_TRANSFORM);
+
+	if (s->data.fti_interp_stale && p_node->get_child_count() > 0) {
+		_ALLOW_DISCARD_ s->_fti_get_global_interp();
+	}
 
 	// Recurse to children.
 	for (Node *node : p_node->iterate_children()) {
@@ -609,6 +629,7 @@ void SceneTreeFTI::frame_update(Node *p_root, bool p_frame_start) {
 
 	data.frame_start = p_frame_start;
 	data.in_frame = true;
+	data.lazy_leaves = GLOBAL_GET_CACHED(bool, "rendering/perf2x/fti_lazy_leaves");
 
 	_update_request_resets();
 

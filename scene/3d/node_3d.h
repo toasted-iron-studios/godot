@@ -148,6 +148,8 @@ private:
 		bool fti_frame_xform_force_update : 1;
 		bool fti_is_identity_xform : 1;
 		bool fti_processed : 1;
+		bool fti_interp_stale : 1;
+		bool fti_interp_stale_identity : 1;
 
 		RID visibility_parent;
 
@@ -199,6 +201,8 @@ protected:
 	bool _is_vi_visible() const { return data.vi_visible; }
 	Transform3D _get_global_transform_interpolated(real_t p_interpolation_fraction);
 	const Transform3D &_get_cached_global_transform_interpolated() const { return data.global_transform_interpolated; }
+	const Transform3D &_fti_get_global_interp() const;
+	void _fti_resolve_stale_interp();
 	void _disable_client_physics_interpolation();
 
 	// Calling this announces to the FTI system that a node has been moved,
