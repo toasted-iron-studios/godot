@@ -2868,10 +2868,11 @@ RenderingDeviceDriverMetal::RenderingDeviceDriverMetal(RenderingContextDriverMet
 		archive_fail_on_miss = true;
 	}
 
-	// Barriers is the default; "none" selects native hazard tracking.
+	// Native hazard tracking is the default; "barriers" selects render-graph barriers.
 	// Unrecognized values intentionally keep the default.
-	if (String res = OS::get_singleton()->get_environment("GODOT_MTL_SYNC_MODE"); res == U"none") {
-		sync_mode = HazardTracking;
+	sync_mode = HazardTracking;
+	if (String res = OS::get_singleton()->get_environment("GODOT_MTL_SYNC_MODE"); res == U"barriers") {
+		sync_mode = Barriers;
 	}
 	if (OS::get_singleton()->get_processor_name().contains("Virtual")) {
 		sync_mode = HazardTracking;
