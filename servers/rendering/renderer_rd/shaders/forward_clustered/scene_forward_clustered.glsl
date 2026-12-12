@@ -2531,6 +2531,7 @@ void fragment_shader(in SceneData scene_data) {
 
 						vec4 pssm_coord;
 						float blur_factor;
+						uint caster_split;
 
 						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 							vec4 v = vec4(vertex, 1.0);
@@ -2538,6 +2539,7 @@ void fragment_shader(in SceneData scene_data) {
 							BIAS_FUNC(v, 0)
 
 							pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
+							caster_split = 0u;
 							blur_factor = 1.0;
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
 							vec4 v = vec4(vertex, 1.0);
@@ -2545,6 +2547,7 @@ void fragment_shader(in SceneData scene_data) {
 							BIAS_FUNC(v, 1)
 
 							pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
+							caster_split = 1u;
 							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
@@ -2553,6 +2556,7 @@ void fragment_shader(in SceneData scene_data) {
 							BIAS_FUNC(v, 2)
 
 							pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
+							caster_split = 2u;
 							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
 						} else {
@@ -2561,22 +2565,28 @@ void fragment_shader(in SceneData scene_data) {
 							BIAS_FUNC(v, 3)
 
 							pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
+							caster_split = 3u;
 							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
 						}
 
 						pssm_coord /= pssm_coord.w;
 
-						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+						vec4 caster_rect = directional_lights.caster_rects[i * 4u + caster_split];
+						if (all(greaterThanEqual(pssm_coord.xy, caster_rect.xy)) && all(lessThanEqual(pssm_coord.xy, caster_rect.zw))) {
+							shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+						}
 
 						if (directional_lights.data[i].blend_splits) {
 							float pssm_blend;
 							float blur_factor2;
+							uint caster_split2 = caster_split;
 
 							if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 								vec4 v = vec4(vertex, 1.0);
 								BIAS_FUNC(v, 1)
 								pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
+								caster_split2 = 1u;
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.x - directional_lights.data[i].shadow_split_offsets.x * 0.1, directional_lights.data[i].shadow_split_offsets.x, depth_z);
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
@@ -2584,6 +2594,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 v = vec4(vertex, 1.0);
 								BIAS_FUNC(v, 2)
 								pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
+								caster_split2 = 2u;
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.y - directional_lights.data[i].shadow_split_offsets.y * 0.1, directional_lights.data[i].shadow_split_offsets.y, depth_z);
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
@@ -2591,6 +2602,7 @@ void fragment_shader(in SceneData scene_data) {
 								vec4 v = vec4(vertex, 1.0);
 								BIAS_FUNC(v, 3)
 								pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
+								caster_split2 = 3u;
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.z - directional_lights.data[i].shadow_split_offsets.z * 0.1, directional_lights.data[i].shadow_split_offsets.z, depth_z);
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.w;
@@ -2602,7 +2614,11 @@ void fragment_shader(in SceneData scene_data) {
 							if (pssm_blend > 0.0 || !bool(scene_data.flags & SCENE_DATA_FLAGS_SKIP_UNBLENDED_SHADOW2)) {
 								pssm_coord /= pssm_coord.w;
 
-								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+								float shadow2 = 1.0;
+								vec4 caster_rect2 = directional_lights.caster_rects[i * 4u + caster_split2];
+								if (all(greaterThanEqual(pssm_coord.xy, caster_rect2.xy)) && all(lessThanEqual(pssm_coord.xy, caster_rect2.zw))) {
+									shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+								}
 								shadow = mix(shadow, shadow2, pssm_blend);
 							}
 						}

@@ -225,6 +225,7 @@ reflections;
 
 layout(set = 0, binding = 7, std140) uniform DirectionalLights {
 	DirectionalLightData data[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
+	vec4 caster_rects[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS * 4];
 }
 directional_lights;
 

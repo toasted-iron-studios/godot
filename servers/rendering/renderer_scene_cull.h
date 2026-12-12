@@ -899,6 +899,8 @@ public:
 
 		struct DirectionalShadow {
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+			Vector2 caster_min[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+			Vector2 caster_max[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
@@ -917,6 +919,8 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
+					directional_shadows[i].caster_min[j] = Vector2(1e30, 1e30);
+					directional_shadows[i].caster_max[j] = Vector2(-1e30, -1e30);
 				}
 			}
 
@@ -968,6 +972,8 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
+					directional_shadows[i].caster_min[j] = directional_shadows[i].caster_min[j].min(p_cull_result.directional_shadows[i].caster_min[j]);
+					directional_shadows[i].caster_max[j] = directional_shadows[i].caster_max[j].max(p_cull_result.directional_shadows[i].caster_max[j]);
 				}
 			}
 
@@ -1104,6 +1110,8 @@ public:
 				real_t bias_scale;
 				real_t range_begin;
 				Vector2 uv_scale;
+				Transform3D to_light;
+				Vector2 half_extent;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;

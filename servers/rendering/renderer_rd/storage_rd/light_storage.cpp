@@ -39,6 +39,31 @@
 
 using namespace RendererRD;
 
+extern void (*directional_caster_rect_hook)(RID p_light_instance, int p_pass, const Vector2 &p_ndc_min, const Vector2 &p_ndc_max);
+
+namespace {
+struct DirectionalCasterBounds {
+	Vector2 ndc_min[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+	Vector2 ndc_max[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+};
+
+HashMap<RID, DirectionalCasterBounds> directional_caster_bounds;
+float directional_caster_rects[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS][RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES][4];
+
+void store_directional_caster_bounds(RID p_light_instance, int p_pass, const Vector2 &p_ndc_min, const Vector2 &p_ndc_max) {
+	DirectionalCasterBounds &bounds = directional_caster_bounds[p_light_instance];
+	bounds.ndc_min[p_pass] = p_ndc_min;
+	bounds.ndc_max[p_pass] = p_ndc_max;
+}
+
+void set_caster_rect(float *r_rect, const Vector2 &p_min, const Vector2 &p_max) {
+	r_rect[0] = p_min.x;
+	r_rect[1] = p_min.y;
+	r_rect[2] = p_max.x;
+	r_rect[3] = p_max.y;
+}
+} //namespace
+
 LightStorage *LightStorage::singleton = nullptr;
 
 LightStorage *LightStorage::get_singleton() {
@@ -582,6 +607,7 @@ RID LightStorage::light_instance_create(RID p_light) {
 
 void LightStorage::light_instance_free(RID p_light) {
 	LightInstance *light_instance = light_instance_owner.get_or_null(p_light);
+	directional_caster_bounds.erase(p_light);
 
 	//remove from shadow atlases..
 	for (const RID &E : light_instance->shadow_atlases) {
@@ -723,7 +749,8 @@ void LightStorage::set_max_lights(const uint32_t p_max_lights) {
 	max_directional_lights = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS;
 	uint32_t directional_light_buffer_size = max_directional_lights * sizeof(DirectionalLightData);
 	directional_lights = memnew_arr(DirectionalLightData, max_directional_lights);
-	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size);
+	directional_light_buffer = RD::get_singleton()->uniform_buffer_create(directional_light_buffer_size + sizeof(directional_caster_rects));
+	directional_caster_rect_hook = store_directional_caster_bounds;
 }
 
 void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const PagedArray<RID> &p_lights, const Transform3D &p_camera_transform, RID p_shadow_atlas, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_positional_light_count, bool &r_directional_light_soft_shadows) {
@@ -853,6 +880,21 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 						light_data.shadow_z_range[j] = light_instance->shadow_transform[j].farplane;
 						light_data.shadow_range_begin[j] = light_instance->shadow_transform[j].range_begin;
 						RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.shadow_matrices[j]);
+
+						float *caster_rect = directional_caster_rects[r_directional_light_count][j];
+						set_caster_rect(caster_rect, Vector2(-1e30, -1e30), Vector2(1e30, 1e30));
+						const DirectionalCasterBounds *caster_bounds = directional_caster_bounds.getptr(p_lights[i]);
+						if (caster_bounds && j <= limit && GLOBAL_GET_CACHED(bool, "rendering/perf2x/directional_caster_rects")) {
+							if (caster_bounds->ndc_min[j].x > caster_bounds->ndc_max[j].x) {
+								set_caster_rect(caster_rect, Vector2(1e30, 1e30), Vector2(-1e30, -1e30));
+							} else {
+								const Projection to_atlas = rectm * bias;
+								const Vector3 corner_a = to_atlas.xform(Vector3(caster_bounds->ndc_min[j].x, caster_bounds->ndc_min[j].y, 0.0));
+								const Vector3 corner_b = to_atlas.xform(Vector3(caster_bounds->ndc_max[j].x, caster_bounds->ndc_max[j].y, 0.0));
+								const float margin = (MAX(light_data.soft_shadow_scale, 1.0f) + 2.0f) / float(MAX(directional_shadow.size, 1));
+								set_caster_rect(caster_rect, Vector2(MIN(corner_a.x, corner_b.x) - margin, MIN(corner_a.y, corner_b.y) - margin), Vector2(MAX(corner_a.x, corner_b.x) + margin, MAX(corner_a.y, corner_b.y) + margin));
+							}
+						}
 
 						Vector2 uv_scale = light_instance->shadow_transform[j].uv_scale;
 						uv_scale *= atlas_rect.size; //adapt to atlas size
@@ -1277,6 +1319,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 	if (r_directional_light_count) {
 		RD::get_singleton()->buffer_update(directional_light_buffer, 0, sizeof(DirectionalLightData) * r_directional_light_count, directional_lights);
+		RD::get_singleton()->buffer_update(directional_light_buffer, sizeof(DirectionalLightData) * max_directional_lights, sizeof(float) * RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES * 4 * r_directional_light_count, directional_caster_rects);
 	}
 }
 

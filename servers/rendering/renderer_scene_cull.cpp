@@ -43,9 +43,12 @@
 #include "servers/xr/xr_interface.h"
 #endif
 
+extern void (*directional_caster_rect_hook)(RID p_light_instance, int p_pass, const Vector2 &p_ndc_min, const Vector2 &p_ndc_max);
+
 //#define DEBUG_CULL_TIME
 #ifdef DEBUG_CULL_TIME
 #include "core/os/os.h"
+
 #endif
 
 /* HALTON SEQUENCE */
@@ -2389,6 +2392,8 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].frustum = Frustum(light_frustum_planes);
 			cull.shadows[p_shadow_index].cascades[i].projection = ortho_camera;
 			cull.shadows[p_shadow_index].cascades[i].transform = ortho_transform;
+			cull.shadows[p_shadow_index].cascades[i].to_light = ortho_transform.affine_inverse();
+			cull.shadows[p_shadow_index].cascades[i].half_extent = Vector2(half_x, half_y);
 			cull.shadows[p_shadow_index].cascades[i].zfar = z_max - z_min_cam;
 			cull.shadows[p_shadow_index].cascades[i].split = distances[i + 1];
 			cull.shadows[p_shadow_index].cascades[i].shadow_texel_size = radius * 2.0 / texture_size;
@@ -3275,6 +3280,13 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						const bool is_inactive_particle = (base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cull_data.cull->shadows[j].caster_mask) && !is_inactive_particle) {
 							cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+							const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
+							const real_t *b = cull_data.scenario->instance_aabbs[i].bounds;
+							const AABB in_light = cascade.to_light.xform(AABB(Vector3(b[0], b[1], b[2]), Vector3(b[3] - b[0], b[4] - b[1], b[5] - b[2])));
+							const Vector2 ndc_min = Vector2(in_light.position.x, in_light.position.y) / cascade.half_extent;
+							const Vector2 ndc_max = Vector2(in_light.position.x + in_light.size.x, in_light.position.y + in_light.size.y) / cascade.half_extent;
+							cull_result.directional_shadows[j].caster_min[k] = cull_result.directional_shadows[j].caster_min[k].min(ndc_min);
+							cull_result.directional_shadows[j].caster_max[k] = cull_result.directional_shadows[j].caster_max[k].max(ndc_max);
 							mesh_visible = true;
 						}
 					}
@@ -3510,6 +3522,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
+				if (directional_caster_rect_hook) {
+					directional_caster_rect_hook(cull.shadows[i].light_instance, j, scene_cull_result.directional_shadows[i].caster_min[j], scene_cull_result.directional_shadows[i].caster_max[j]);
+				}
 				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
 					continue;
 				}
@@ -4496,6 +4511,8 @@ void RendererSceneCull::update_visibility_notifiers() {
 /*******************************/
 
 /* ENVIRONMENT API */
+
+void (*directional_caster_rect_hook)(RID p_light_instance, int p_pass, const Vector2 &p_ndc_min, const Vector2 &p_ndc_max) = nullptr;
 
 RendererSceneCull *RendererSceneCull::singleton = nullptr;
 
