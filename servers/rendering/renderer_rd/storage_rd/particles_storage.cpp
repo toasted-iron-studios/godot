@@ -782,9 +782,108 @@ void ParticlesStorage::particles_set_canvas_sdf_collision(RID p_particles, bool 
 	particles->sdf_collision_texture = p_texture;
 }
 
+namespace {
+struct P2XParticleProcess {
+	RID pipeline;
+	RID base_set;
+	RID material_set;
+	RID collision_set;
+	RID process_set;
+	uint8_t push_constant[64];
+	uint8_t trail_push_constant[64];
+	uint32_t push_constant_size = 0;
+	uint32_t threads = 0;
+	bool trails = false;
+	uint32_t trail_threads = 0;
+};
+
+struct P2XParticleCopy {
+	RID pipeline;
+	RID copy_set;
+	RID pose_set;
+	uint8_t push_constant[256];
+	uint32_t push_constant_size = 0;
+	uint32_t threads = 0;
+};
+
+bool p2x_particles_one_list_active = false;
+LocalVector<P2XParticleProcess> p2x_particle_processes;
+LocalVector<P2XParticleCopy> p2x_particle_copies;
+LocalVector<const void *> p2x_particle_touched;
+
+bool p2x_particles_touches_pending(const void *p_particles, const void *p_sub_emitter) {
+	for (const void *touched : p2x_particle_touched) {
+		if (touched == p_particles || (p_sub_emitter && touched == p_sub_emitter)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void p2x_particles_flush() {
+	RD *rd = RD::get_singleton();
+	if (!p2x_particle_processes.is_empty()) {
+		RD::ComputeListID compute_list = rd->compute_list_begin();
+		for (const P2XParticleProcess &process : p2x_particle_processes) {
+			rd->compute_list_bind_compute_pipeline(compute_list, process.pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, process.base_set, 0);
+			rd->compute_list_bind_uniform_set(compute_list, process.material_set, 1);
+			rd->compute_list_bind_uniform_set(compute_list, process.collision_set, 2);
+			if (process.process_set.is_valid()) {
+				rd->compute_list_bind_uniform_set(compute_list, process.process_set, 3);
+			}
+			rd->compute_list_set_push_constant(compute_list, process.push_constant, process.push_constant_size);
+			rd->compute_list_dispatch_threads(compute_list, process.threads, 1, 1);
+		}
+		rd->compute_list_end();
+
+		bool any_trails = false;
+		for (const P2XParticleProcess &process : p2x_particle_processes) {
+			any_trails = any_trails || process.trails;
+		}
+		if (any_trails) {
+			compute_list = rd->compute_list_begin();
+			for (const P2XParticleProcess &process : p2x_particle_processes) {
+				if (!process.trails) {
+					continue;
+				}
+				rd->compute_list_bind_compute_pipeline(compute_list, process.pipeline);
+				rd->compute_list_bind_uniform_set(compute_list, process.base_set, 0);
+				rd->compute_list_bind_uniform_set(compute_list, process.material_set, 1);
+				rd->compute_list_bind_uniform_set(compute_list, process.collision_set, 2);
+				if (process.process_set.is_valid()) {
+					rd->compute_list_bind_uniform_set(compute_list, process.process_set, 3);
+				}
+				rd->compute_list_set_push_constant(compute_list, process.trail_push_constant, process.push_constant_size);
+				rd->compute_list_dispatch_threads(compute_list, process.trail_threads, 1, 1);
+			}
+			rd->compute_list_end();
+		}
+	}
+	if (!p2x_particle_copies.is_empty()) {
+		RD::ComputeListID compute_list = rd->compute_list_begin();
+		for (const P2XParticleCopy &copy : p2x_particle_copies) {
+			rd->compute_list_bind_compute_pipeline(compute_list, copy.pipeline);
+			rd->compute_list_bind_uniform_set(compute_list, copy.copy_set, 0);
+			rd->compute_list_bind_uniform_set(compute_list, copy.pose_set, 2);
+			rd->compute_list_set_push_constant(compute_list, copy.push_constant, copy.push_constant_size);
+			rd->compute_list_dispatch_threads(compute_list, copy.threads, 1, 1);
+		}
+		rd->compute_list_end();
+	}
+	p2x_particle_processes.clear();
+	p2x_particle_copies.clear();
+	p2x_particle_touched.clear();
+}
+} //namespace
+
 void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta) {
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+
+	if (p2x_particles_one_list_active && p2x_particles_touches_pending(p_particles, particles_owner.get_or_null(p_particles->sub_emitter))) {
+		p2x_particles_flush();
+	}
 
 	if (p_particles->particles_material_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(p_particles->particles_material_uniform_set)) {
 		thread_local LocalVector<RD::Uniform> uniforms;
@@ -1203,6 +1302,36 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 
 	p_particles->has_collision_cache = m->shader_data->uses_collision;
 
+	if (p2x_particles_one_list_active) {
+		static_assert(sizeof(ParticlesShader::PushConstant) <= 64);
+		P2XParticleProcess process;
+		process.pipeline = m->shader_data->pipeline.get_rid();
+		process.base_set = particles_shader.base_uniform_set;
+		process.material_set = p_particles->particles_material_uniform_set;
+		process.collision_set = p_particles->collision_textures_uniform_set;
+		if (m->uniform_set.is_valid() && RD::get_singleton()->uniform_set_is_valid(m->uniform_set)) {
+			process.process_set = m->uniform_set;
+			m->set_as_used();
+		}
+		process.push_constant_size = sizeof(ParticlesShader::PushConstant);
+		memcpy(process.push_constant, &push_constant, sizeof(ParticlesShader::PushConstant));
+		if (p_particles->trails_enabled && p_particles->trail_bind_poses.size() > 1) {
+			process.threads = process_amount / p_particles->trail_bind_poses.size();
+			push_constant.trail_pass = true;
+			memcpy(process.trail_push_constant, &push_constant, sizeof(ParticlesShader::PushConstant));
+			process.trails = true;
+			process.trail_threads = process_amount - p_particles->amount;
+		} else {
+			process.threads = process_amount;
+		}
+		p2x_particle_processes.push_back(process);
+		p2x_particle_touched.push_back(p_particles);
+		if (sub_emitter) {
+			p2x_particle_touched.push_back(sub_emitter);
+		}
+		return;
+	}
+
 	//todo should maybe compute all particle systems together?
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, m->shader_data->pipeline.get_rid());
@@ -1451,6 +1580,7 @@ void ParticlesStorage::update_particles() {
 	}
 
 	RENDER_TIMESTAMP("Update GPUParticles");
+	p2x_particles_one_list_active = GLOBAL_GET_CACHED(bool, "rendering/perf2x/particles_one_compute_list");
 	uint32_t frame = RSG::rasterizer->get_frame_number();
 	bool uses_motion_vectors = RSG::viewport->get_num_viewports_with_motion_vectors() > 0 || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
 	while (particle_update_list.first()) {
@@ -1713,8 +1843,21 @@ void ParticlesStorage::update_particles() {
 			copy_push_constant.lifetime_reverse = particles->draw_order == RSE::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME;
 			copy_push_constant.motion_vectors_current_offset = particles->instance_motion_vectors_current_offset;
 
-			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 			copy_push_constant.copy_mode_2d = particles->mode == RSE::PARTICLES_MODE_2D ? 1 : 0;
+			if (p2x_particles_one_list_active) {
+				static_assert(sizeof(ParticlesShader::CopyPushConstant) <= 256);
+				P2XParticleCopy copy;
+				copy.pipeline = particles_shader.copy_pipelines[particles->userdata_count][ParticlesShader::COPY_MODE_FILL_INSTANCES].get_rid();
+				copy.copy_set = particles->particles_copy_uniform_set;
+				copy.pose_set = particles->trail_bind_pose_uniform_set;
+				copy.push_constant_size = sizeof(ParticlesShader::CopyPushConstant);
+				memcpy(copy.push_constant, &copy_push_constant, sizeof(ParticlesShader::CopyPushConstant));
+				copy.threads = total_amount;
+				p2x_particle_copies.push_back(copy);
+				particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+				continue;
+			}
+			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, particles_shader.copy_pipelines[particles->userdata_count][ParticlesShader::COPY_MODE_FILL_INSTANCES].get_rid());
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, particles->particles_copy_uniform_set, 0);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, particles->trail_bind_pose_uniform_set, 2);
@@ -1726,6 +1869,9 @@ void ParticlesStorage::update_particles() {
 		}
 
 		particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
+	}
+	if (p2x_particles_one_list_active) {
+		p2x_particles_flush();
 	}
 }
 
