@@ -44,6 +44,8 @@
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 #include "modules/texture_streaming/texture_streaming.h"
+#include "core/os/os.h"
+#include "core/templates/pair.h"
 #endif
 
 using namespace RendererRD;
@@ -2454,6 +2456,21 @@ void MaterialStorage::_material_queue_update(Material *material, bool p_uniform,
 	material_update_list.add(&material->update_element);
 }
 
+
+namespace {
+struct MaterialUpdateDiagnostics {
+	bool enabled = OS::get_singleton() && OS::get_singleton()->has_environment("P2X_DIAG");
+	uint64_t calls = 0;
+	uint64_t materials = 0;
+	HashMap<String, uint64_t> by_shader;
+};
+
+MaterialUpdateDiagnostics &material_update_diagnostics() {
+	static MaterialUpdateDiagnostics diagnostics;
+	return diagnostics;
+}
+} //namespace
+
 void MaterialStorage::_update_queued_materials() {
 	SelfList<Material>::List copy;
 	{
@@ -2465,10 +2482,16 @@ void MaterialStorage::_update_queued_materials() {
 		}
 	}
 
+	MaterialUpdateDiagnostics &diagnostics = material_update_diagnostics();
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
 		bool uniforms_changed = false;
+		if (diagnostics.enabled) {
+			diagnostics.materials++;
+			const String shader_name = material->shader ? (material->shader->path_hint.is_empty() ? String("<unnamed shader>") : material->shader->path_hint) : String("<no shader>");
+			diagnostics.by_shader[shader_name + (material->texture_dirty ? " [textures]" : "") + (material->uniform_dirty ? " [uniforms]" : "")]++;
+		}
 
 		if (material->data) {
 			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
@@ -2480,6 +2503,21 @@ void MaterialStorage::_update_queued_materials() {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
 			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		}
+	}
+	if (diagnostics.enabled && ++diagnostics.calls >= 600) {
+		const double f = double(diagnostics.calls);
+		print_line(vformat("P2X_DIAG materials updated per frame: %.1f", diagnostics.materials / f));
+		Vector<Pair<uint64_t, String>> rows;
+		for (const KeyValue<String, uint64_t> &E : diagnostics.by_shader) {
+			rows.push_back(Pair<uint64_t, String>(E.value, E.key));
+		}
+		rows.sort_custom<PairSort<uint64_t, String>>();
+		for (int i = rows.size() - 1, shown = 0; i >= 0 && shown < 25; i--, shown++) {
+			print_line(vformat("P2X_DIAG material %.2f/frame %s", rows[i].first / f, rows[i].second));
+		}
+		diagnostics.calls = 0;
+		diagnostics.materials = 0;
+		diagnostics.by_shader.clear();
 	}
 }
 

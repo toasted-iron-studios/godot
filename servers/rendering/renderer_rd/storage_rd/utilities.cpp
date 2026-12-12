@@ -36,6 +36,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "core/os/os.h"
+#include "core/templates/pair.h"
 
 using namespace RendererRD;
 
@@ -250,13 +252,37 @@ String Utilities::get_captured_timestamp_name(uint32_t p_index) const {
 /* MISC */
 
 void Utilities::update_dirty_resources() {
+	static const bool diagnosed = OS::get_singleton()->has_environment("P2X_DIAG");
+	static uint64_t usec[5] = {};
+	static uint64_t calls = 0;
+	uint64_t t0 = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
 	MaterialStorage::get_singleton()->_update_global_shader_uniforms(); //must do before materials, so it can queue them for update
+	uint64_t t1 = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
 	MaterialStorage::get_singleton()->_update_queued_materials();
+	uint64_t t2 = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
 	MeshStorage::get_singleton()->_update_dirty_multimeshes();
+	uint64_t t3 = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
 	MeshStorage::get_singleton()->_update_dirty_skeletons();
+	uint64_t t4 = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
 	TextureStorage::get_singleton()->decal_atlas_redraw_textures();
 	TextureStorage::get_singleton()->update_decal_atlas();
 	TextureStorage::get_singleton()->update_area_light_atlas();
+	if (diagnosed) {
+		uint64_t t5 = OS::get_singleton()->get_ticks_usec();
+		usec[0] += t1 - t0;
+		usec[1] += t2 - t1;
+		usec[2] += t3 - t2;
+		usec[3] += t4 - t3;
+		usec[4] += t5 - t4;
+		if (++calls >= 600) {
+			const double f = double(calls) * 1000.0;
+			print_line(vformat("P2X_DIAG dirty resources per frame: global uniforms %.3f ms, materials %.3f ms, multimeshes %.3f ms, skeletons %.3f ms, decal/area atlases %.3f ms", usec[0] / f, usec[1] / f, usec[2] / f, usec[3] / f, usec[4] / f));
+			calls = 0;
+			for (uint64_t &u : usec) {
+				u = 0;
+			}
+		}
+	}
 }
 
 bool Utilities::has_os_feature(const String &p_feature) const {
