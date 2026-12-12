@@ -217,6 +217,9 @@ private:
 
 	RendererCanvasRender::Item **z_list;
 	RendererCanvasRender::Item **z_last_list;
+	bool z_lists_clean = false;
+	int z_touched_min = z_range;
+	int z_touched_max = -1;
 
 	Transform2D _current_camera_transform;
 
