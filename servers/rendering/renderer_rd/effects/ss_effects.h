@@ -527,7 +527,7 @@ private:
 	struct ScreenSpaceContactShadows {
 		ScreenSpaceContactShadowsShaderRD sscs_shader;
 		RID sscs_shader_version;
-		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX];
+		PipelineDeferredRD sscs_pipelines[SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2];
 		RID border_sampler;
 
 	} sscs;

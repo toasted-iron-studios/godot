@@ -212,6 +212,49 @@ void main() {
 		hard_shadow = min(hard_shadow, depth_delta);
 	}
 
+#ifdef P2X_UNROLLED
+	// The result is min(clamp(hard * 2 - 1), average of non-negative buckets): 0 whenever hard_shadow <= 0.5.
+	if (hard_shadow <= 0.5) {
+		imageStore(output_shadow, write_xy, vec4(0.0, 0.0, 0.0, 0.0));
+		return;
+	}
+
+	// Same samples and buckets as below; bucket (i & 3) is fixed per lane of a 4-step, so no dynamic vector indexing.
+	int main_end = SAMPLE_COUNT - FADE_OUT_SAMPLES;
+	int i = HARD_SHADOW_SAMPLES;
+	for (; i + 3 < main_end; i += 4) {
+		vec4 d = vec4(DepthData[sample_index + i], DepthData[sample_index + i + 1], DepthData[sample_index + i + 2], DepthData[sample_index + i + 3]);
+		shadow_value = min(shadow_value, abs(vec4(start_depth) - d * depth_scale));
+	}
+	for (; i < main_end; i++) {
+		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
+		int b = i & 3;
+		if (b == 0) {
+			shadow_value.x = min(shadow_value.x, depth_delta);
+		} else if (b == 1) {
+			shadow_value.y = min(shadow_value.y, depth_delta);
+		} else if (b == 2) {
+			shadow_value.z = min(shadow_value.z, depth_delta);
+		} else {
+			shadow_value.w = min(shadow_value.w, depth_delta);
+		}
+	}
+	for (; i < SAMPLE_COUNT; i++) {
+		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
+		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1) * 0.75;
+		float v = depth_delta + fade_out;
+		int b = i & 3;
+		if (b == 0) {
+			shadow_value.x = min(shadow_value.x, v);
+		} else if (b == 1) {
+			shadow_value.y = min(shadow_value.y, v);
+		} else if (b == 2) {
+			shadow_value.z = min(shadow_value.z, v);
+		} else {
+			shadow_value.w = min(shadow_value.w, v);
+		}
+	}
+#else
 	// Main averaged samples — accumulated into 4 buckets to soften aliasing
 	for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
 		float depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
@@ -224,6 +267,7 @@ void main() {
 		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1) * 0.75;
 		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta + fade_out);
 	}
+#endif
 
 	// Increase base shadow contrast
 	shadow_value = clamp(shadow_value * 2.0 - 1, 0.0, 1.0);

@@ -357,10 +357,13 @@ SSEffects::SSEffects() {
 			sscs_modes.push_back("\n#define READ_COUNT 2\n");
 			sscs_modes.push_back("\n#define READ_COUNT 3\n");
 			sscs_modes.push_back("\n#define READ_COUNT 4\n");
+			sscs_modes.push_back("\n#define READ_COUNT 2\n#define P2X_UNROLLED\n");
+			sscs_modes.push_back("\n#define READ_COUNT 3\n#define P2X_UNROLLED\n");
+			sscs_modes.push_back("\n#define READ_COUNT 4\n#define P2X_UNROLLED\n");
 			sscs.sscs_shader.initialize(sscs_modes);
 			sscs.sscs_shader_version = sscs.sscs_shader.version_create();
 
-			for (uint32_t i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX; i++) {
+			for (uint32_t i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2; i++) {
 				sscs.sscs_pipelines[i].create_compute_pipeline(sscs.sscs_shader.version_get_shader(sscs.sscs_shader_version, i));
 			}
 
@@ -471,7 +474,7 @@ SSEffects::~SSEffects() {
 	}
 
 	{
-		for (int i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX; i++) {
+		for (int i = 0; i < SCREEN_SPACE_CONTACT_SHADOWS_MAX * 2; i++) {
 			sscs.sscs_pipelines[i].free();
 		}
 		sscs.sscs_shader.version_free(sscs.sscs_shader_version);
@@ -1847,7 +1850,7 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		Size2i bound_size = bound_end - bound_start;
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[p_settings.quality].get_rid());
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sscs.sscs_pipelines[p_settings.quality + (GLOBAL_GET_CACHED(bool, "rendering/perf2x/sscs_unrolled") ? SCREEN_SPACE_CONTACT_SHADOWS_MAX : 0)].get_rid());
 
 		ScreenSpaceContactShadowsPushConstant push_constant;
 		push_constant.screen_size[0] = p_sscs_buffers.size.width;
