@@ -504,6 +504,20 @@ void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, co
 	int l = p_canvas->child_items.size();
 	Canvas::ChildItem *ci = p_canvas->child_items.ptrw();
 
+	if (GLOBAL_GET_CACHED(bool, "rendering/perf2x/canvas_skip_empty")) {
+		bool any_root_item_drawable = false;
+		for (int i = 0; i < l; i++) {
+			const Item *root_item = ci[i].item;
+			if (root_item->visible && (root_item->visibility_layer & canvas_cull_mask)) {
+				any_root_item_drawable = true;
+				break;
+			}
+		}
+		if (!any_root_item_drawable) {
+			return;
+		}
+	}
+
 	_render_canvas_item_tree(p_render_target, ci, l, p_transform, p_clip_rect, p_canvas->modulate, p_lights, p_directional_lights, p_default_filter, p_default_repeat, p_snap_2d_vertices_to_pixel, canvas_cull_mask, r_render_info);
 }
 
