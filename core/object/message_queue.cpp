@@ -31,6 +31,9 @@
 #include "message_queue.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
+#include "core/templates/pair.h"
 
 #include <cstdio>
 
@@ -204,6 +207,37 @@ Error CallQueue::push_notification(ObjectID p_id, int p_notification) {
 	return OK;
 }
 
+
+namespace {
+struct FlushDiagnostics {
+	bool enabled = OS::get_singleton() && OS::get_singleton()->has_environment("P2X_DIAG");
+	uint64_t flushes = 0;
+	HashMap<String, Pair<uint64_t, uint64_t>> by_call;
+};
+
+FlushDiagnostics &flush_diagnostics() {
+	static FlushDiagnostics diagnostics;
+	return diagnostics;
+}
+
+void report_flushes(FlushDiagnostics &d) {
+	if (++d.flushes < 3000) {
+		return;
+	}
+	Vector<Pair<uint64_t, String>> calls;
+	for (const KeyValue<String, Pair<uint64_t, uint64_t>> &E : d.by_call) {
+		calls.push_back(Pair<uint64_t, String>(E.value.second, vformat("%s x%d", E.key, int64_t(E.value.first))));
+	}
+	calls.sort_custom<PairSort<uint64_t, String>>();
+	print_line(vformat("P2X_DIAG call queue: %d flushes", int64_t(d.flushes)));
+	for (int i = calls.size() - 1, shown = 0; i >= 0 && shown < 25; i--, shown++) {
+		print_line(vformat("P2X_DIAG flush %.1f us total %s", double(calls[i].first), calls[i].second));
+	}
+	d.flushes = 0;
+	d.by_call.clear();
+}
+} //namespace
+
 void CallQueue::_call_function(const Callable &p_callable, const Variant *p_args, int p_argcount, bool p_show_error) {
 	const Variant **argptrs = nullptr;
 	if (p_argcount) {
@@ -222,6 +256,9 @@ void CallQueue::_call_function(const Callable &p_callable, const Variant *p_args
 }
 
 Error CallQueue::flush() {
+	if (flush_diagnostics().enabled && Thread::is_main_thread()) {
+		report_flushes(flush_diagnostics());
+	}
 	LOCK_MUTEX;
 
 	if (pages.is_empty()) {
@@ -263,7 +300,16 @@ Error CallQueue::flush() {
 			case TYPE_CALL: {
 				if (target || (message->type & FLAG_NULL_IS_OK)) {
 					Variant *args = (Variant *)(message + 1);
+					FlushDiagnostics &diagnostics = flush_diagnostics();
+					const bool diagnosed = diagnostics.enabled && Thread::is_main_thread();
+					const uint64_t call_started = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
+					String call_name = diagnosed ? (target ? target->get_class() + "." : String("<static>.")) + String(message->callable.get_method()) : String();
 					_call_function(message->callable, args, message->args, message->type & FLAG_SHOW_ERROR);
+					if (diagnosed) {
+						Pair<uint64_t, uint64_t> &entry = diagnostics.by_call[call_name];
+						entry.first++;
+						entry.second += OS::get_singleton()->get_ticks_usec() - call_started;
+					}
 				}
 			} break;
 			case TYPE_NOTIFICATION: {

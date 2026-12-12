@@ -35,6 +35,8 @@
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
+#include "core/templates/pair.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -44,6 +46,55 @@
 #endif
 
 extern void (*directional_caster_rect_hook)(RID p_light_instance, int p_pass, const Vector2 &p_ndc_min, const Vector2 &p_ndc_max);
+
+
+namespace {
+struct SceneUpdateDiagnostics {
+	bool enabled = OS::get_singleton()->has_environment("P2X_DIAG");
+	uint64_t frames = 0;
+	uint64_t usec_bvh = 0;
+	uint64_t usec_render = 0;
+	uint64_t usec_instances = 0;
+	uint64_t usec_resources = 0;
+	uint64_t usec_colliders = 0;
+	uint64_t dirty = 0;
+	uint64_t dirty_aabb = 0;
+	uint64_t dirty_dependencies = 0;
+	HashMap<String, uint64_t> dirty_by_owner;
+};
+
+SceneUpdateDiagnostics &scene_update_diagnostics() {
+	static SceneUpdateDiagnostics diagnostics;
+	return diagnostics;
+}
+
+String instance_owner(ObjectID p_id) {
+	Object *object = ObjectDB::get_instance(p_id);
+	if (!object) {
+		return "<no object>";
+	}
+	return object->get_class() + " " + String(object->get(SNAME("name")));
+}
+
+void report_scene_update(SceneUpdateDiagnostics &d) {
+	if (++d.frames < 600) {
+		return;
+	}
+	const double f = double(d.frames);
+	print_line(vformat("P2X_DIAG scene->update per frame: bvh %.3f ms, scene_render %.3f ms, dirty instances %.3f ms (%.1f instances, %.1f aabb, %.1f deps), dirty resources %.3f ms, colliders %.3f ms",
+			d.usec_bvh / f / 1000.0, d.usec_render / f / 1000.0, d.usec_instances / f / 1000.0, d.dirty / f, d.dirty_aabb / f, d.dirty_dependencies / f, d.usec_resources / f / 1000.0, d.usec_colliders / f / 1000.0));
+	Vector<Pair<uint64_t, String>> owners;
+	for (const KeyValue<String, uint64_t> &E : d.dirty_by_owner) {
+		owners.push_back(Pair<uint64_t, String>(E.value, E.key));
+	}
+	owners.sort_custom<PairSort<uint64_t, String>>();
+	for (int i = owners.size() - 1, shown = 0; i >= 0 && shown < 25; i--, shown++) {
+		print_line(vformat("P2X_DIAG dirty %.2f/frame %s", owners[i].first / f, owners[i].second));
+	}
+	SceneUpdateDiagnostics fresh;
+	d = fresh;
+}
+} //namespace
 
 //#define DEBUG_CULL_TIME
 #ifdef DEBUG_CULL_TIME
@@ -4398,15 +4449,30 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 }
 
 void RendererSceneCull::update_dirty_instances() const {
+	SceneUpdateDiagnostics &diagnostics = scene_update_diagnostics();
+	const uint64_t started = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	while (_instance_update_list.first()) {
-		_update_dirty_instance(_instance_update_list.first()->self());
+		Instance *instance = _instance_update_list.first()->self();
+		if (diagnostics.enabled) {
+			diagnostics.dirty++;
+			diagnostics.dirty_aabb += instance->update_aabb ? 1 : 0;
+			diagnostics.dirty_dependencies += instance->update_dependencies ? 1 : 0;
+			diagnostics.dirty_by_owner[instance_owner(instance->object_id) + (instance->update_aabb ? " [aabb]" : "") + (instance->update_dependencies ? " [deps]" : "")]++;
+		}
+		_update_dirty_instance(instance);
 	}
+	const uint64_t instances_done = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.
 	RSG::utilities->update_dirty_resources();
+	if (diagnostics.enabled) {
+		diagnostics.usec_instances += instances_done - started;
+		diagnostics.usec_resources += OS::get_singleton()->get_ticks_usec() - instances_done;
+	}
 }
 
 void RendererSceneCull::update() {
+	const uint64_t update_started = scene_update_diagnostics().enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	//optimize bvhs
 
 	uint32_t rid_count = scenario_owner.get_rid_count();
@@ -4417,9 +4483,21 @@ void RendererSceneCull::update() {
 		s->indexers[Scenario::INDEXER_GEOMETRY].optimize_incremental(indexer_update_iterations);
 		s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
 	}
+	SceneUpdateDiagnostics &diagnostics = scene_update_diagnostics();
+	if (diagnostics.enabled) {
+		diagnostics.usec_bvh += OS::get_singleton()->get_ticks_usec() - update_started;
+	}
+	const uint64_t bvh_done = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	scene_render->update();
+	const uint64_t render_done = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	update_dirty_instances();
+	const uint64_t instances_done = diagnostics.enabled ? OS::get_singleton()->get_ticks_usec() : 0;
 	render_particle_colliders();
+	if (diagnostics.enabled) {
+		diagnostics.usec_render += render_done - bvh_done;
+		diagnostics.usec_colliders += OS::get_singleton()->get_ticks_usec() - instances_done;
+		report_scene_update(diagnostics);
+	}
 }
 
 bool RendererSceneCull::free(RID p_rid) {
