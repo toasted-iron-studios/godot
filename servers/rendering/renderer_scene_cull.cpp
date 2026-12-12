@@ -68,7 +68,7 @@ SceneUpdateDiagnostics &scene_update_diagnostics() {
 	return diagnostics;
 }
 
-String instance_owner(ObjectID p_id) {
+String describe_instance_owner(ObjectID p_id) {
 	Object *object = ObjectDB::get_instance(p_id);
 	if (!object) {
 		return "<no object>";
@@ -4457,7 +4457,7 @@ void RendererSceneCull::update_dirty_instances() const {
 			diagnostics.dirty++;
 			diagnostics.dirty_aabb += instance->update_aabb ? 1 : 0;
 			diagnostics.dirty_dependencies += instance->update_dependencies ? 1 : 0;
-			diagnostics.dirty_by_owner[instance_owner(instance->object_id) + (instance->update_aabb ? " [aabb]" : "") + (instance->update_dependencies ? " [deps]" : "")]++;
+			diagnostics.dirty_by_owner[describe_instance_owner(instance->object_id) + (instance->update_aabb ? " [aabb]" : "") + (instance->update_dependencies ? " [deps]" : "")]++;
 		}
 		_update_dirty_instance(instance);
 	}
