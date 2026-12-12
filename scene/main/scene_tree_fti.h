@@ -111,6 +111,7 @@ class SceneTreeFTI {
 
 		TraversalMode traversal_mode = TM_DEFAULT;
 		bool use_optimized_traversal_method = true;
+		bool lazy_leaves = false;
 
 		// DEBUGGING
 		bool periodic_debug_log = false;

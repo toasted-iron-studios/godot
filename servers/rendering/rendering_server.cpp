@@ -3690,6 +3690,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/perf2x/skip_unblended_second_shadow_split", false);
 	GLOBAL_DEF("rendering/perf2x/skip_empty_transparent_pass", false);
 	GLOBAL_DEF("rendering/perf2x/sscs_unrolled", true);
+	GLOBAL_DEF("rendering/perf2x/fti_lazy_leaves", false);
 	GLOBAL_DEF("rendering/perf2x/ssil_ubo_pattern", false);
 	GLOBAL_DEF("rendering/perf2x/directional_caster_rects", false);
 	GLOBAL_DEF("rendering/perf2x/no_prepass_without_environment", true);

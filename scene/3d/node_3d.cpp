@@ -190,6 +190,7 @@ void Node3D::_notification(int p_what) {
 
 				// No need to interpolate as we are doing a reset.
 				data.global_transform_interpolated = get_global_transform();
+				data.fti_interp_stale = false;
 
 				// Make sure servers are up to date.
 				fti_update_servers_xform();
@@ -523,6 +524,33 @@ Transform3D Node3D::_get_global_transform_interpolated(real_t p_interpolation_fr
 	return res;
 }
 
+const Transform3D &Node3D::_fti_get_global_interp() const {
+	if (unlikely(data.fti_interp_stale)) {
+		const_cast<Node3D *>(this)->_fti_resolve_stale_interp();
+	}
+	return data.global_transform_interpolated;
+}
+
+void Node3D::_fti_resolve_stale_interp() {
+	const Transform3D local_interp = data.global_transform_interpolated;
+	const bool identity = data.fti_interp_stale_identity;
+	data.fti_interp_stale = false;
+
+	if (data.top_level) {
+		data.global_transform_interpolated = local_interp;
+		return;
+	}
+
+	const Node3D *parent = get_parent_node_3d();
+	if (!parent) {
+		data.global_transform_interpolated = local_interp;
+		return;
+	}
+
+	const Transform3D parent_glob = parent->data.fti_global_xform_interp_set ? parent->_fti_get_global_interp() : parent->get_global_transform();
+	data.global_transform_interpolated = identity ? parent_glob : parent_glob * local_interp;
+}
+
 // Visible nodes - get_global_transform_interpolated is cheap.
 // Invisible nodes - get_global_transform_interpolated is expensive, try to avoid.
 Transform3D Node3D::get_global_transform_interpolated() {
@@ -563,7 +591,7 @@ Transform3D Node3D::get_global_transform_interpolated() {
 
 		// Simplest case, we can return the interpolated xform calculated by SceneTreeFTI.
 		if (visible_in_tree) {
-			return data.fti_global_xform_interp_set ? data.global_transform_interpolated : get_global_transform();
+			return data.fti_global_xform_interp_set ? _fti_get_global_interp() : get_global_transform();
 		} else if (visible_parent) {
 			// INVISIBLE case. Not visible, but there is a visible ancestor somewhere in the chain.
 			if (_get_scene_tree_depth() < 1) {
@@ -594,7 +622,7 @@ Transform3D Node3D::get_global_transform_interpolated() {
 			float interpolation_fraction = Engine::get_singleton()->get_physics_interpolation_fraction();
 
 			// Seed the xform with the visible parent.
-			Transform3D xform = visible_parent->data.fti_global_xform_interp_set ? visible_parent->data.global_transform_interpolated : visible_parent->get_global_transform();
+			Transform3D xform = visible_parent->data.fti_global_xform_interp_set ? visible_parent->_fti_get_global_interp() : visible_parent->get_global_transform();
 			Transform3D local_interp;
 
 			// Backwards through the list is forwards through the chain through the tree.
@@ -1564,6 +1592,8 @@ Node3D::Node3D() :
 	data.fti_frame_xform_force_update = false;
 	data.fti_is_identity_xform = false;
 	data.fti_processed = false;
+	data.fti_interp_stale = false;
+	data.fti_interp_stale_identity = false;
 
 #ifdef TOOLS_ENABLED
 	data.gizmos_requested = false;
