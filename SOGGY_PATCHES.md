@@ -4,7 +4,8 @@ The `soggy/<version>` branches of this fork are Godot stable tags plus a short s
 is inert in an ordinary build: the ledger patches compile only with `scons profiler=zippy`, and in such a build they do
 nothing unless `ZIPPY_LEDGER` names an output file at launch. Nothing here ships to players.
 
-Branch: `soggy/4.7.2`, based on the `4.7.2-stable` tag. Releases: `4.7.2-soggy.N` (see "Releases" below).
+Branch: `soggy/4.8`, based on the `4.8-stable` tag. Releases: `4.8-soggy.N` (see "Releases" below). The 4.7.2 series
+stays on `soggy/4.7.2` (`4.7.2-soggy.N`).
 
 ## Building
 
@@ -13,7 +14,7 @@ scons platform=linuxbsd target=editor module_mono_enabled=yes production=yes lto
 ```
 
 The editor binary loads the C# API assemblies from `GodotSharp/` beside it. The patches change no bound API, so the
-official 4.7.2 .NET release's `GodotSharp` directory is used as is (with `Api/Release` copied over `Api/Debug` for
+official 4.8 .NET release's `GodotSharp` directory is used as is (with `Api/Release` copied over `Api/Debug` for
 optimized bindings, as the release archives ship it).
 
 ## Running with the frame ledger
@@ -150,9 +151,18 @@ A frame runs from one loop top to the next; the exclusive times of its zones plu
 - **Rebase hazards.** `draw_list_begin`'s region check and `draw_list_draw`'s validation move between versions; the kit acts on
   section names, which upstream renames now and then.
 
+## Port to 4.8
+
+- **Patch 3.** In 4.8 `CSharpInstance::callp` forwards to `_callp`, which notifications also use and which calls through
+  the method trampolines. The method zone sits in `callp` and the notification zone in `_call_notification`, so a
+  notification is one row as before. Both name the row "(no script)" when the instance has none (patch 8).
+- **Patch 5.** 4.8's `_buffer_initialize` copies straight into GPU-mappable buffers or goes through a transfer worker;
+  the upload event is recorded before either path.
+- **Patch 1.** godotengine/godot#123391 is still open in 4.8; the shutdown hunk stays.
+
 ## Releases
 
-Each release is a tag `4.7.2-soggy.N` on this branch with a Linux x86_64 archive (`godot-4.7.2-soggy.N-linux-x86_64.tar.gz`:
+Each release is a tag `4.8-soggy.N` on this branch with a Linux x86_64 archive (`godot-4.8-soggy.N-linux-x86_64.tar.gz`:
 the editor binary and `GodotSharp/`) and a `SHA256SUMS` file. macOS and Windows builds come later.
 
 ## Upgrading to a new Godot version
