@@ -570,37 +570,37 @@ void SceneTreeFTI::_update_dirty_nodes(Node *p_node, uint32_t p_current_half_fra
 			s->data.fti_interp_stale = true;
 			s->data.fti_processed = true;
 		} else {
-		s->data.fti_interp_stale = false;
+			s->data.fti_interp_stale = false;
 
-		// Concatenate parent xform.
-		if (!s->is_set_as_top_level()) {
-			if (p_parent_global_xform) {
-				s->data.global_transform_interpolated = s->data.fti_is_identity_xform ? *p_parent_global_xform : ((*p_parent_global_xform) * local_interp);
-			} else {
-				const Node3D *parent = s->get_parent_node_3d();
-
-				if (parent) {
-					const Transform3D &parent_glob = parent->data.fti_global_xform_interp_set ? parent->_fti_get_global_interp() : parent->get_global_transform();
-					s->data.global_transform_interpolated = s->data.fti_is_identity_xform ? parent_glob : parent_glob * local_interp;
+			// Concatenate parent xform.
+			if (!s->is_set_as_top_level()) {
+				if (p_parent_global_xform) {
+					s->data.global_transform_interpolated = s->data.fti_is_identity_xform ? *p_parent_global_xform : ((*p_parent_global_xform) * local_interp);
 				} else {
-					s->data.global_transform_interpolated = local_interp;
+					const Node3D *parent = s->get_parent_node_3d();
+
+					if (parent) {
+						const Transform3D &parent_glob = parent->data.fti_global_xform_interp_set ? parent->_fti_get_global_interp() : parent->get_global_transform();
+						s->data.global_transform_interpolated = s->data.fti_is_identity_xform ? parent_glob : parent_glob * local_interp;
+					} else {
+						s->data.global_transform_interpolated = local_interp;
+					}
 				}
+			} else {
+				s->data.global_transform_interpolated = local_interp;
 			}
-		} else {
-			s->data.global_transform_interpolated = local_interp;
-		}
 
-		// Watch for this, disable_scale can cause incredibly confusing bugs
-		// and must be checked for when calculating global xforms.
-		if (s->data.disable_scale) {
-			s->data.global_transform_interpolated.basis.orthonormalize();
-		}
+			// Watch for this, disable_scale can cause incredibly confusing bugs
+			// and must be checked for when calculating global xforms.
+			if (s->data.disable_scale) {
+				s->data.global_transform_interpolated.basis.orthonormalize();
+			}
 
-		// Upload to RenderingServer the interpolated global xform.
-		s->fti_update_servers_xform();
+			// Upload to RenderingServer the interpolated global xform.
+			s->fti_update_servers_xform();
 
-		// Ensure branches are only processed once on each traversal.
-		s->data.fti_processed = true;
+			// Ensure branches are only processed once on each traversal.
+			s->data.fti_processed = true;
 		}
 
 #ifdef DEBUG_ENABLED
