@@ -67,6 +67,9 @@ layout(set = 0, binding = 0) uniform sampler2DArray source_depth_mipmaps;
 layout(rgba8, set = 0, binding = 1) uniform restrict readonly image2D source_normal;
 layout(set = 0, binding = 2) uniform Constants { //get into a lower set
 	vec4 rotation_matrices[20];
+#ifdef P2X_UBO_PATTERN
+	vec4 ssil_pattern[32];
+#endif
 }
 constants;
 
@@ -221,7 +224,11 @@ void SSILTap(const int p_quality_level, inout vec3 r_color_sum, inout float r_ob
 
 	// patterns
 	{
+#ifdef P2X_UBO_PATTERN
+		vec4 new_sample = constants.ssil_pattern[p_tap_index];
+#else
 		vec4 new_sample = sample_pattern[p_tap_index];
+#endif
 		sample_offset = new_sample.xy * p_rot_scale;
 		sample_pow_2_len = new_sample.w; // precalculated, same as: sample_pow_2_len = log2( length( new_sample.xy ) );
 		p_weight_mod *= new_sample.z;
@@ -259,7 +266,11 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	vec2 pos_rounded = trunc(p_pos);
 	uvec2 upos = uvec2(pos_rounded);
 
+#ifdef P2X_UBO_PATTERN
+	const int number_of_taps = (p_adaptive_base) ? (SSIL_ADAPTIVE_TAP_BASE_COUNT) : (p_quality_level == 0 ? 3 : (p_quality_level == 1 ? 5 : (p_quality_level == 2 ? 12 : 0)));
+#else
 	const int number_of_taps = (p_adaptive_base) ? (SSIL_ADAPTIVE_TAP_BASE_COUNT) : (num_taps[p_quality_level]);
+#endif
 	float pix_z, pix_left_z, pix_top_z, pix_right_z, pix_bottom_z;
 
 	vec4 valuesUL = textureGather(source_depth_mipmaps, vec3(pos_rounded * params.half_screen_pixel_size, params.pass));

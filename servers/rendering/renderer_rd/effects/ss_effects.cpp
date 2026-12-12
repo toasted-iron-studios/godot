@@ -96,6 +96,9 @@ SSEffects::SSEffects() {
 			}
 		}
 
+		static const float p2x_ssil_pattern[128] = { 0.78488064f, 0.56661671f, 1.500000f, -0.126083f, 0.26022232f, -0.29575172f, 1.500000f, -1.064030f, 0.10459357f, 0.08372527f, 1.110000f, -2.730563f, -0.68286800f, 0.04963045f, 1.090000f, -0.498827f, -0.13570161f, -0.64190155f, 1.250000f, -0.532765f, -0.26193795f, -0.08205118f, 0.670000f, -1.783245f, -0.61177456f, 0.66664219f, 0.710000f, -0.044234f, 0.43675563f, 0.25119025f, 0.610000f, -1.167283f, 0.07884444f, 0.86618668f, 0.640000f, -0.459002f, -0.12790935f, -0.29869005f, 0.600000f, -1.729424f, -0.04031125f, 0.02413622f, 0.600000f, -4.792042f, 0.16201244f, -0.52851415f, 0.790000f, -1.067055f, -0.70991218f, 0.47301072f, 0.640000f, -0.335236f, 0.03277707f, -0.22349690f, 0.600000f, -1.982384f, 0.68921727f, 0.36800742f, 0.630000f, -0.266718f, 0.29251814f, 0.37775412f, 0.610000f, -1.422520f, -0.12224089f, 0.96582592f, 0.600000f, -0.426142f, 0.11071457f, -0.16131058f, 0.600000f, -2.165947f, 0.46562141f, -0.59747696f, 0.600000f, -0.189760f, -0.51548797f, 0.11804193f, 0.600000f, -1.246800f, 0.89141309f, -0.42090443f, 0.600000f, 0.028192f, -0.32402530f, -0.01591529f, 0.600000f, -1.543018f, 0.60771245f, 0.41635221f, 0.600000f, -0.605411f, 0.02379565f, -0.08239821f, 0.600000f, -3.809046f, 0.48951152f, -0.23657045f, 0.600000f, -1.189011f, -0.17611565f, -0.81696892f, 0.600000f, -0.513724f, -0.33930185f, -0.20732205f, 0.600000f, -1.698047f, -0.91974425f, 0.05403209f, 0.600000f, 0.062246f, -0.15064627f, -0.14949332f, 0.600000f, -1.896062f, 0.53180975f, -0.35210401f, 0.600000f, -0.758838f, 0.41487166f, 0.81442589f, 0.600000f, -0.505648f, -0.24106961f, -0.32721516f, 0.600000f, -1.665244f };
+		memcpy(gather_constants.ssil_pattern, p2x_ssil_pattern, sizeof(p2x_ssil_pattern));
+
 		RD::get_singleton()->buffer_update(ss_effects.gather_constants_buffer, 0, sizeof(SSEffectsGatherConstants), &gather_constants);
 	}
 
@@ -107,6 +110,9 @@ SSEffects::SSEffects() {
 		ssil_modes.push_back("\n");
 		ssil_modes.push_back("\n#define SSIL_BASE\n");
 		ssil_modes.push_back("\n#define ADAPTIVE\n");
+		ssil_modes.push_back("\n#define P2X_UBO_PATTERN\n");
+		ssil_modes.push_back("\n#define SSIL_BASE\n#define P2X_UBO_PATTERN\n");
+		ssil_modes.push_back("\n#define ADAPTIVE\n#define P2X_UBO_PATTERN\n");
 
 		ssil.gather_shader.initialize(ssil_modes);
 
@@ -114,6 +120,7 @@ SSEffects::SSEffects() {
 
 		for (int i = SSIL_GATHER; i <= SSIL_GATHER_ADAPTIVE; i++) {
 			ssil.pipelines[i].create_compute_pipeline(ssil.gather_shader.version_get_shader(ssil.gather_shader_version, i));
+			ssil.p2x_gather_pipelines[i - SSIL_GATHER].create_compute_pipeline(ssil.gather_shader.version_get_shader(ssil.gather_shader_version, i - SSIL_GATHER + 3));
 		}
 		ssil.projection_uniform_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SSILProjectionUniforms));
 	}
@@ -496,6 +503,9 @@ SSEffects::~SSEffects() {
 
 	{
 		// Cleanup SSIL
+		for (int i = 0; i < 3; i++) {
+			ssil.p2x_gather_pipelines[i].free();
+		}
 		for (int i = 0; i < SSIL_MAX; i++) {
 			ssil.pipelines[i].free();
 		}
@@ -912,7 +922,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			ssil.importance_map_push_constant.intensity = p_settings.intensity * Math::PI;
 
 			//base pass
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssil.pipelines[SSIL_GATHER_BASE].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, (GLOBAL_GET_CACHED(bool, "rendering/perf2x/ssil_ubo_pattern") ? ssil.p2x_gather_pipelines[SSIL_GATHER_BASE - SSIL_GATHER] : ssil.pipelines[SSIL_GATHER_BASE]).get_rid());
 			gather_ssil(compute_list, deinterleaved_pong_slices, edges_slices, p_settings, true, gather_uniform_set, importance_map_uniform_set, projection_uniform_set);
 
 			//generate importance map
@@ -953,9 +963,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 			RD::get_singleton()->draw_command_end_label(); // Importance Map
 
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssil.pipelines[SSIL_GATHER_ADAPTIVE].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, (GLOBAL_GET_CACHED(bool, "rendering/perf2x/ssil_ubo_pattern") ? ssil.p2x_gather_pipelines[SSIL_GATHER_ADAPTIVE - SSIL_GATHER] : ssil.pipelines[SSIL_GATHER_ADAPTIVE]).get_rid());
 		} else {
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssil.pipelines[SSIL_GATHER].get_rid());
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, (GLOBAL_GET_CACHED(bool, "rendering/perf2x/ssil_ubo_pattern") ? ssil.p2x_gather_pipelines[SSIL_GATHER - SSIL_GATHER] : ssil.pipelines[SSIL_GATHER]).get_rid());
 		}
 
 		gather_ssil(compute_list, deinterleaved_slices, edges_slices, p_settings, false, gather_uniform_set, importance_map_uniform_set, projection_uniform_set);

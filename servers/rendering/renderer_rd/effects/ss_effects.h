@@ -224,6 +224,7 @@ private:
 
 	struct SSEffectsGatherConstants {
 		float rotation_matrices[80]; //5 vec4s * 4
+		float ssil_pattern[128];
 	};
 
 	struct SSEffectsShader {
@@ -335,6 +336,7 @@ private:
 		SsilInterleaveShaderRD interleave_shader;
 		RID interleave_shader_version;
 
+		PipelineDeferredRD p2x_gather_pipelines[3];
 		PipelineDeferredRD pipelines[SSIL_MAX];
 	} ssil;
 
