@@ -431,8 +431,23 @@ void SSEffects::allocate_last_frame_buffer(Ref<RenderSceneBuffersRD> p_render_bu
 	}
 }
 
+bool p2x_ssil_last_frame_ssr_active = true;
+extern bool p2x_copy_mipmap_box32;
+
 void SSEffects::copy_internal_texture_to_last_frame(Ref<RenderSceneBuffersRD> p_render_buffers, CopyEffects &p_copy_effects) {
 	uint32_t mipmaps = p_render_buffers->get_texture_format(RB_SCOPE_SSLF, RB_LAST_FRAME).mipmaps;
+	if (mipmaps == 6 && !p2x_ssil_last_frame_ssr_active && GLOBAL_GET_CACHED(bool, "rendering/perf2x/ssil_last_frame_direct")) {
+		Size2i internal_size = p_render_buffers->get_internal_size();
+		if (internal_size.width >= 32 && internal_size.height >= 32) {
+			p2x_copy_mipmap_box32 = true;
+			for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
+				RID dest = p_render_buffers->get_texture_slice(RB_SCOPE_SSLF, RB_LAST_FRAME, v, 5);
+				p_copy_effects.make_mipmap(p_render_buffers->get_internal_texture(v), dest, RD::get_singleton()->texture_size(dest));
+			}
+			p2x_copy_mipmap_box32 = false;
+			return;
+		}
+	}
 	for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
 		for (uint32_t m = 0; m < mipmaps; m++) {
 			RID source;
