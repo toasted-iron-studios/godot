@@ -2599,10 +2599,12 @@ void fragment_shader(in SceneData scene_data) {
 								blur_factor2 = 1.0;
 							}
 
-							pssm_coord /= pssm_coord.w;
+							if (pssm_blend > 0.0 || !bool(scene_data.flags & SCENE_DATA_FLAGS_SKIP_UNBLENDED_SHADOW2)) {
+								pssm_coord /= pssm_coord.w;
 
-							float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
-							shadow = mix(shadow, shadow2, pssm_blend);
+								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
+								shadow = mix(shadow, shadow2, pssm_blend);
+							}
 						}
 					}
 
