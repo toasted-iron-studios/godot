@@ -2502,6 +2502,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RENDER_TIMESTAMP("Render 3D Transparent Pass");
 
+	if (render_list[RENDER_LIST_ALPHA].elements.size() > 0 || !GLOBAL_GET_CACHED(bool, "rendering/perf2x/skip_empty_transparent_pass")) {
 	RD::get_singleton()->draw_command_begin_label("Render 3D Transparent Pass");
 
 	uint32_t transparent_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
@@ -2519,6 +2520,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	RD::get_singleton()->draw_command_end_label();
+	}
 
 	if (rb_data.is_valid() && use_msaa) {
 		RENDER_TIMESTAMP("> Resolve MSAA (Post-Transparent)");
