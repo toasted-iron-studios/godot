@@ -76,8 +76,20 @@ void RendererCanvasCull::_render_canvas_item_tree(RID p_to_render_target, Canvas
 	// transform is normally concatenated with the item global transform.
 	_current_camera_transform = p_transform;
 
-	memset(z_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
-	memset(z_last_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+	const bool z_lazy_clear = GLOBAL_GET_CACHED(bool, "rendering/perf2x/canvas_z_lazy_clear");
+	if (z_lazy_clear) {
+		if (!z_lists_clean) {
+			memset(z_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+			memset(z_last_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+			z_lists_clean = true;
+		}
+	} else {
+		memset(z_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+		memset(z_last_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+		z_lists_clean = false;
+	}
+	z_touched_min = z_range;
+	z_touched_max = -1;
 
 	for (int i = 0; i < p_child_item_count; i++) {
 		_cull_canvas_item(p_child_items[i].item, p_transform, p_clip_rect, Color(1, 1, 1, 1), 0, z_list, z_last_list, nullptr, nullptr, false, p_canvas_cull_mask, Point2(), 1, nullptr);
@@ -86,7 +98,10 @@ void RendererCanvasCull::_render_canvas_item_tree(RID p_to_render_target, Canvas
 	RendererCanvasRender::Item *list = nullptr;
 	RendererCanvasRender::Item *list_end = nullptr;
 
-	for (int i = 0; i < z_range; i++) {
+	const int z_merge_begin = z_lazy_clear ? z_touched_min : 0;
+	const int z_merge_end = z_lazy_clear ? z_touched_max + 1 : z_range;
+
+	for (int i = z_merge_begin; i < z_merge_end; i++) {
 		if (!z_list[i]) {
 			continue;
 		}
@@ -97,6 +112,12 @@ void RendererCanvasCull::_render_canvas_item_tree(RID p_to_render_target, Canvas
 			list_end->next = z_list[i];
 			list_end = z_last_list[i];
 		}
+	}
+
+	if (z_lazy_clear && z_touched_max >= z_touched_min) {
+		const size_t touched_count = z_touched_max - z_touched_min + 1;
+		memset(&z_list[z_touched_min], 0, touched_count * sizeof(RendererCanvasRender::Item *));
+		memset(&z_last_list[z_touched_min], 0, touched_count * sizeof(RendererCanvasRender::Item *));
 	}
 
 	RENDER_TIMESTAMP("Render CanvasItems");
@@ -272,6 +293,13 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 			ci->light_masked = false;
 
 			int zidx = p_z - RSE::CANVAS_ITEM_Z_MIN;
+
+			if (zidx < z_touched_min) {
+				z_touched_min = zidx;
+			}
+			if (zidx > z_touched_max) {
+				z_touched_max = zidx;
+			}
 
 			if (r_z_last_list[zidx]) {
 				r_z_last_list[zidx]->next = ci;
