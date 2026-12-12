@@ -50,6 +50,12 @@
 
 using namespace RendererSceneRenderImplementation;
 
+extern bool screen_copy_mipmaps_needed;
+
+namespace {
+bool used_screen_texture_mipmaps = false;
+} //namespace
+
 #define PRELOAD_PIPELINES_ON_SURFACE_CACHE_CONSTRUCTION 1
 
 #define FADE_ALPHA_PASS_THRESHOLD 0.999
@@ -945,6 +951,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		scene_state.used_sss = false;
 		scene_state.used_screen_texture = false;
+		used_screen_texture_mipmaps = false;
 		scene_state.used_normal_texture = false;
 		scene_state.used_depth_texture = false;
 		scene_state.used_lightmap = false;
@@ -1192,6 +1199,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE) {
 					scene_state.used_screen_texture = true;
+					if (surf->shader && surf->shader->uses_screen_texture_mipmaps) {
+						used_screen_texture_mipmaps = true;
+					}
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE) {
 					scene_state.used_normal_texture = true;
@@ -2463,7 +2473,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (scene_state.used_screen_texture) {
 			// Copy screen texture to backbuffer so we can read from it
+			screen_copy_mipmaps_needed = used_screen_texture_mipmaps || !GLOBAL_GET_CACHED(bool, "rendering/perf2x/screen_copy_mipmaps_on_demand");
 			_render_buffers_copy_screen_texture(p_render_data);
+			screen_copy_mipmaps_needed = true;
 		}
 	}
 
