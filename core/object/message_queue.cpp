@@ -303,7 +303,7 @@ Error CallQueue::flush() {
 					FlushDiagnostics &diagnostics = flush_diagnostics();
 					const bool diagnosed = diagnostics.enabled && Thread::is_main_thread();
 					const uint64_t call_started = diagnosed ? OS::get_singleton()->get_ticks_usec() : 0;
-					String call_name = diagnosed ? (target ? target->get_class() + "(" + String(target->get(SNAME("name"))) + ")." : String("<static>.")) + String(message->callable.get_method()) + (message->callable.is_custom() ? String(" custom ") + message->callable.operator String() : String()) : String();
+					String call_name = diagnosed ? (target ? target->get_class() + "(" + String(target->get(SNAME("name"))) + ")." : String("<static>.")) + (message->callable.is_custom() ? String("custom ") + message->callable.operator String() : String(message->callable.get_method())) : String();
 					_call_function(message->callable, args, message->args, message->type & FLAG_SHOW_ERROR);
 					if (diagnosed) {
 						Pair<uint64_t, uint64_t> &entry = diagnostics.by_call[call_name];
