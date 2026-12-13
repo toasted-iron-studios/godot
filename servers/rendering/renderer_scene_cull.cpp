@@ -119,6 +119,25 @@ void report_scene_update(SceneUpdateDiagnostics &d) {
 }
 } //namespace
 
+
+namespace {
+struct ShadowCasterDiagnostics {
+	bool enabled = OS::get_singleton()->has_environment("P2X_DIAG");
+	uint64_t frames = 0;
+	double texel[4] = {};
+	uint64_t casters[4] = {};
+	uint64_t small1[4] = {};
+	uint64_t small2[4] = {};
+	HashMap<String, uint64_t> by_branch[4];
+	HashMap<String, uint64_t> small_by_branch[4];
+};
+
+ShadowCasterDiagnostics &shadow_caster_diagnostics() {
+	static ShadowCasterDiagnostics diagnostics;
+	return diagnostics;
+}
+} //namespace
+
 //#define DEBUG_CULL_TIME
 #ifdef DEBUG_CULL_TIME
 #include "core/os/os.h"
@@ -3354,6 +3373,24 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						const bool is_inactive_particle = (base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cull_data.cull->shadows[j].caster_mask) && !is_inactive_particle) {
 							cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+							if (k < 4 && shadow_caster_diagnostics().enabled) {
+								ShadowCasterDiagnostics &sd = shadow_caster_diagnostics();
+								const real_t *bb = cull_data.scenario->instance_aabbs[i].bounds;
+								const real_t extent = MAX(MAX(bb[3] - bb[0], bb[4] - bb[1]), bb[5] - bb[2]);
+								const real_t texel = cull_data.cull->shadows[j].cascades[k].shadow_texel_size;
+								const String branch = describe_instance_branch(idata.instance->object_id);
+								cull_data.cull->lock.lock();
+								sd.casters[k]++;
+								sd.by_branch[k][branch]++;
+								if (texel > 0 && extent < texel * 2.0) {
+									sd.small2[k]++;
+									sd.small_by_branch[k][branch]++;
+								}
+								if (texel > 0 && extent < texel) {
+									sd.small1[k]++;
+								}
+								cull_data.cull->lock.unlock();
+							}
 							const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
 							const real_t *b = cull_data.scenario->instance_aabbs[i].bounds;
 							const AABB in_light = cascade.to_light.xform(AABB(Vector3(b[0], b[1], b[2]), Vector3(b[3] - b[0], b[4] - b[1], b[5] - b[2])));
@@ -3596,6 +3633,28 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
+				if (j < 4 && shadow_caster_diagnostics().enabled) {
+					shadow_caster_diagnostics().texel[j] += c.shadow_texel_size;
+					if (j == 0) {
+						ShadowCasterDiagnostics &sd = shadow_caster_diagnostics();
+						if (++sd.frames >= 600) {
+							const double f = double(sd.frames);
+							for (int split = 0; split < 4; split++) {
+								print_line(vformat("P2X_DIAG shadow split %d: texel %.3f m, casters %.1f/frame, under 1 texel %.1f, under 2 texels %.1f", split, sd.texel[split] / f, sd.casters[split] / f, sd.small1[split] / f, sd.small2[split] / f));
+								Vector<Pair<uint64_t, String>> rows;
+								for (const KeyValue<String, uint64_t> &E : sd.by_branch[split]) {
+									rows.push_back(Pair<uint64_t, String>(E.value, E.key + " (small " + itos(sd.small_by_branch[split].has(E.key) ? sd.small_by_branch[split][E.key] : 0) + ")"));
+								}
+								rows.sort_custom<PairSort<uint64_t, String>>();
+								for (int r = rows.size() - 1, shown = 0; r >= 0 && shown < 12; r--, shown++) {
+									print_line(vformat("P2X_DIAG shadow split %d casters %.2f/frame %s", split, rows[r].first / f, rows[r].second));
+								}
+							}
+							ShadowCasterDiagnostics fresh;
+							sd = fresh;
+						}
+					}
+				}
 				if (directional_caster_rect_hook) {
 					directional_caster_rect_hook(cull.shadows[i].light_instance, j, scene_cull_result.directional_shadows[i].caster_min[j], scene_cull_result.directional_shadows[i].caster_max[j]);
 				}
