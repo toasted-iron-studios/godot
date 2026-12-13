@@ -61,11 +61,26 @@ struct SceneUpdateDiagnostics {
 	uint64_t dirty_aabb = 0;
 	uint64_t dirty_dependencies = 0;
 	HashMap<String, uint64_t> dirty_by_owner;
+	HashMap<String, uint64_t> dirty_by_branch;
 };
 
 SceneUpdateDiagnostics &scene_update_diagnostics() {
 	static SceneUpdateDiagnostics diagnostics;
 	return diagnostics;
+}
+
+String describe_instance_branch(ObjectID p_id) {
+	Object *object = ObjectDB::get_instance(p_id);
+	if (!object || !object->has_method(SNAME("get_path"))) {
+		return "<no node>";
+	}
+	const String path = String(object->call(SNAME("get_path")));
+	const Vector<String> parts = path.split("/", false);
+	String branch;
+	for (int i = 0; i < parts.size() && i < 6; i++) {
+		branch += "/" + parts[i];
+	}
+	return branch;
 }
 
 String describe_instance_owner(ObjectID p_id) {
@@ -90,6 +105,14 @@ void report_scene_update(SceneUpdateDiagnostics &d) {
 	owners.sort_custom<PairSort<uint64_t, String>>();
 	for (int i = owners.size() - 1, shown = 0; i >= 0 && shown < 25; i--, shown++) {
 		print_line(vformat("P2X_DIAG dirty %.2f/frame %s", owners[i].first / f, owners[i].second));
+	}
+	Vector<Pair<uint64_t, String>> branches;
+	for (const KeyValue<String, uint64_t> &E : d.dirty_by_branch) {
+		branches.push_back(Pair<uint64_t, String>(E.value, E.key));
+	}
+	branches.sort_custom<PairSort<uint64_t, String>>();
+	for (int i = branches.size() - 1, shown = 0; i >= 0 && shown < 30; i--, shown++) {
+		print_line(vformat("P2X_DIAG dirty branch %.2f/frame %s", branches[i].first / f, branches[i].second));
 	}
 	SceneUpdateDiagnostics fresh;
 	d = fresh;
@@ -4457,6 +4480,7 @@ void RendererSceneCull::update_dirty_instances() const {
 			diagnostics.dirty++;
 			diagnostics.dirty_aabb += instance->update_aabb ? 1 : 0;
 			diagnostics.dirty_dependencies += instance->update_dependencies ? 1 : 0;
+			diagnostics.dirty_by_branch[describe_instance_branch(instance->object_id)]++;
 			diagnostics.dirty_by_owner[describe_instance_owner(instance->object_id) + (instance->update_aabb ? " [aabb]" : "") + (instance->update_dependencies ? " [deps]" : "")]++;
 		}
 		_update_dirty_instance(instance);
